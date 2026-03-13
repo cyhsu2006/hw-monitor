@@ -30,17 +30,23 @@ def get_gpu_stats():
             "--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw",
             "--format=csv,noheader,nounits"
         ], text=True, timeout=5)
+        def safe_float(v, default=0.0):
+            try:
+                return float(v)
+            except (ValueError, TypeError):
+                return default
+
         gpus = []
         for line in out.strip().splitlines():
             parts = [p.strip() for p in line.split(",")]
             name, util, mem_used, mem_total, temp, power = parts
             gpus.append({
                 "name": name.replace("NVIDIA ", ""),
-                "util": float(util),
-                "mem_used": float(mem_used),
-                "mem_total": float(mem_total),
-                "temp": float(temp),
-                "power": float(power),
+                "util": safe_float(util),
+                "mem_used": safe_float(mem_used),
+                "mem_total": safe_float(mem_total),
+                "temp": safe_float(temp),
+                "power": safe_float(power),
             })
         return gpus
     except Exception:
@@ -147,13 +153,17 @@ class HWMonitorWidget(QWidget):
         gpus = get_gpu_stats()
         for i, g in enumerate(gpus[:2]):
             key = f"gpu{i}"
-            mem_pct = g["mem_used"] / g["mem_total"] * 100
             self._labels[key].setText(
                 bar_html(f"GPU{i}", g["util"], g["name"])
             )
+            if g["mem_total"] > 0:
+                mem_pct = g["mem_used"] / g["mem_total"] * 100
+                mem_suffix = f'{g["mem_used"]/1024:.1f}/{g["mem_total"]/1024:.0f} GB'
+            else:
+                mem_pct = 0
+                mem_suffix = "N/A"
             self._labels[f"{key}_mem"].setText(
-                bar_html(f"  VRAM", mem_pct,
-                         f'{g["mem_used"]/1024:.1f}/{g["mem_total"]/1024:.0f} GB')
+                bar_html(f"  VRAM", mem_pct, mem_suffix)
             )
             self._labels[f"{key}_temp"].setText(
                 f'<span style="color:#aaa">  Temp</span> '
