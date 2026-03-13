@@ -6,6 +6,8 @@ Hardware Monitor - Desktop System Tray Widget
 
 import subprocess
 import sys
+import urllib.request
+import json
 import psutil
 
 try:
@@ -51,6 +53,22 @@ def get_gpu_stats():
         return gpus
     except Exception:
         return []
+
+
+def get_ollama_status():
+    """查詢 Ollama 正在運行的模型。"""
+    try:
+        req = urllib.request.urlopen("http://localhost:11434/api/ps", timeout=2)
+        data = json.loads(req.read())
+        models = []
+        for m in data.get("models", []):
+            name = m.get("name", "")
+            vram = m.get("size_vram", 0) / 1024**3
+            ram = (m.get("size", 0) - m.get("size_vram", 0)) / 1024**3
+            models.append({"name": name, "vram": vram, "ram": ram})
+        return models
+    except Exception:
+        return None  # None = Ollama 未運行
 
 
 def pct_color(pct):
@@ -136,6 +154,30 @@ class HWMonitorWidget(QWidget):
             inner.addWidget(lbl)
             self._labels[key] = lbl
 
+        # 分隔線 + 本地模型區塊
+        sep2 = QFrame()
+        sep2.setFrameShape(QFrame.Shape.HLine)
+        sep2.setStyleSheet("color: rgba(255,255,255,30); border:none; background:rgba(255,255,255,30); max-height:1px;")
+        inner.addWidget(sep2)
+
+        model_title = QLabel("🤖 Local Models")
+        model_title.setStyleSheet("color:#ccc; font-size:15px; font-weight:bold; border:none;")
+        inner.addWidget(model_title)
+
+        self._model_labels = []
+        for _ in range(4):  # 最多顯示 4 個模型
+            lbl = QLabel()
+            lbl.setStyleSheet("color:#ddd; font-size:15px; border:none;")
+            lbl.setTextFormat(Qt.TextFormat.RichText)
+            lbl.hide()
+            inner.addWidget(lbl)
+            self._model_labels.append(lbl)
+
+        self._no_model_lbl = QLabel('<span style="color:#555">No model running</span>')
+        self._no_model_lbl.setStyleSheet("font-size:15px; border:none;")
+        self._no_model_lbl.setTextFormat(Qt.TextFormat.RichText)
+        inner.addWidget(self._no_model_lbl)
+
         outer.addWidget(self._frame)
 
     def _refresh(self):
@@ -174,6 +216,35 @@ class HWMonitorWidget(QWidget):
         if not gpus:
             for key in ["gpu0", "gpu0_mem", "gpu0_temp", "gpu1", "gpu1_mem", "gpu1_temp"]:
                 self._labels[key].setText('<span style="color:#555">GPU N/A</span>')
+
+        # 更新本地模型狀態
+        models = get_ollama_status()
+        for lbl in self._model_labels:
+            lbl.hide()
+        if models is None:
+            self._no_model_lbl.setText('<span style="color:#555">Ollama offline</span>')
+            self._no_model_lbl.show()
+        elif not models:
+            self._no_model_lbl.setText('<span style="color:#555">No model running</span>')
+            self._no_model_lbl.show()
+        else:
+            self._no_model_lbl.hide()
+            for i, m in enumerate(models[:4]):
+                short_name = m["name"].split(":")[0].replace("qwen", "Qwen").replace("llama", "Llama")
+                tag = m["name"].split(":")[-1] if ":" in m["name"] else ""
+                mem_parts = []
+                if m["vram"] > 0:
+                    mem_parts.append(f'VRAM {m["vram"]:.1f}G')
+                if m["ram"] > 0:
+                    mem_parts.append(f'RAM {m["ram"]:.1f}G')
+                mem_str = "  ".join(mem_parts) if mem_parts else ""
+                self._model_labels[i].setText(
+                    f'<span style="color:#7ec8e3">▶ {short_name}</span>'
+                    f'<span style="color:#666"> {tag}</span>'
+                    f'<span style="color:#888">  {mem_str}</span>'
+                )
+                self._model_labels[i].show()
+        self.adjustSize()
 
         self._update_tray_icon(cpu, gpus)
 
